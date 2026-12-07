@@ -11,7 +11,7 @@ import ROOT # pylint: disable=import-error
 import pandas as pd
 import numpy as np
 import yaml
-from df_utils import read_parquet_in_batches # pylint: disable=import-error
+from df_utils import read_parquet_in_batches, remove_duplicates # pylint: disable=import-error
 from analysis_utils import evaluate_efficiency_from_histos # pylint: disable=import-error
 from style_formatter import root_colors_from_matplotlib_colormap # pylint: disable=import-error
 # pylint: disable=no-member
@@ -221,7 +221,12 @@ def compute_efficiency(config_file_name): # pylint: disable=too-many-statements
     for i_pt, (pt_min, pt_max) in enumerate(zip(pt_mins, pt_maxs)):
 
         # Apply the cuts on the reconstructed particles
-        require_signal = f"(fFlagMcMatchRec == {-flag_mc} or fFlagMcMatchRec == {flag_mc})"
+        if config["reject_duplicates"] and particle == "B0ToJpsi":
+            require_signal = f"((fFlagMcMatchRec == {-flag_mc} and fIsSelB0PiK > 0) or (fFlagMcMatchRec == {flag_mc} and fIsSelB0KPi > 0))"
+        else:
+            require_signal = f"(fFlagMcMatchRec == {-flag_mc} or fFlagMcMatchRec == {flag_mc})"
+        if config["remove_had_lep_swap_jpsi"]:
+            require_signal += " and fIsHadronLeptonSwapped < 1"
         df_reco = pd.concat(
             [read_parquet_in_batches(parquet, f"{pt_min} < fPt < {pt_max} and {require_signal}")
              for parquet in config['reco_file_names']])
@@ -234,13 +239,25 @@ def compute_efficiency(config_file_name): # pylint: disable=too-many-statements
         for cut_var in cut_set:
             if cut_var in ('pt', 'M'):
                 continue
-            if cut == "fNSigTpcElVeto":
-                sel_to_apply += f" {cut_set[cut]['mins'][ipt]} < sqrt(fNSigTpcElJpsiDauNeg*fNSigTpcElJpsiDauNeg + fNSigTpcElJpsiDauPos*fNSigTpcElJpsiDauPos) < {cut_set[cut]['maxs'][ipt]} and"
+            if cut_var == "fNSigTpcElVeto":
+                nsig_sum = "sqrt(fNSigTpcElJpsiDauNeg**2 + fNSigTpcElJpsiDauPos**2)"
+                sel_to_apply += f" {cut_set[cut_var]['mins'][i_pt]} < {nsig_sum} < {cut_set[cut_var]['maxs'][i_pt]} and"
+            elif cut_var == "fNSigTpcElReflVeto":
+                if cut_set[cut_var]['means'][i_pt] > 0:
+                    nsig_sum = f"sqrt((fNSigTpcElJpsiDauNeg-{cut_set[cut_var]['means'][i_pt]})**2 + fNSigTpcElJpsiDauPos**2)"
+                else:
+                    nsig_sum = f"sqrt((fNSigTpcElJpsiDauNeg+{-cut_set[cut_var]['means'][i_pt]})**2 + fNSigTpcElJpsiDauPos**2)"
+                sel_to_apply += f" {cut_set[cut_var]['mins'][i_pt]} < {nsig_sum} < {cut_set[cut_var]['maxs'][i_pt]} and"
+                if cut_set[cut_var]['means'][i_pt] > 0:
+                    nsig_sum = f"sqrt(fNSigTpcElJpsiDauNeg**2 + (fNSigTpcElJpsiDauPos-{cut_set[cut_var]['means'][i_pt]})**2)"
+                else:
+                    nsig_sum = f"sqrt(fNSigTpcElJpsiDauNeg**2 + (fNSigTpcElJpsiDauPos+{-cut_set[cut_var]['means'][i_pt]})**2)"
+                sel_to_apply += f" {cut_set[cut_var]['mins'][i_pt]} < {nsig_sum} < {cut_set[cut_var]['maxs'][i_pt]} and"
             else:
-                sel_to_apply += f" {cut_set[cut]['mins'][ipt]} < {cut_var} < {cut_set[cut]['maxs'][ipt]} and"
+                sel_to_apply += f" {cut_set[cut_var]['mins'][i_pt]} < {cut_var} < {cut_set[cut_var]['maxs'][i_pt]} and"
         sel_to_apply = sel_to_apply[:-3] # Remove the last 'and'
-
         df_reco = df_reco.query(sel_to_apply)
+
         for pt in df_reco['fPt']:
             h_reco.Fill(pt)
         h_reco.Scale(1./config['eff_frac'])

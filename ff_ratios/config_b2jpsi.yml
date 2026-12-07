@@ -1,0 +1,39 @@
+inputs:
+  rawyields:
+    bp: /home/fgrosa/analysis_b2jpsi/b_analysis/fit/outputs/BpToJPsi/Bplus_mass_LHC25_LHC26_pp_BpToJPsi.root
+    b0: /home/fgrosa/analysis_b2jpsi/b_analysis/fit/outputs/B0ToJPsi/B0_mass_LHC25_LHC26_pp_B0ToJPsi.root
+    bs: /home/fgrosa/analysis_b2jpsi/b_analysis/fit/outputs/BsToJPsi/Bs_mass_LHC25_LHC26_pp_BsToJPsi.root
+  efficiencies:
+    bp: /home/fgrosa/analysis_b2jpsi/b_analysis/efficiency/eff_bp_to_jpsi_k.root
+    b0: /home/fgrosa/analysis_b2jpsi/b_analysis/efficiency/eff_b0_to_jpsi_kstar.root
+    bs: /home/fgrosa/analysis_b2jpsi/b_analysis/efficiency/eff_bs_to_jpsi_phi.root
+
+lumi:
+  analysis_results_files:
+    bp: [/home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC25_bplus.root, /home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC26_bplus.root]
+    b0: [/home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC25_bzero.root, /home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC26_bzero.root]
+    bs: [/home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC25_bs.root, /home/fgrosa/analysis_b2jpsi/inputs/data/AnalysisResults_LHC26_bs.root]
+  zorro_folder:
+    bp: 'hf-candidate-creator-2prong/Zorro'
+    b0: 'hf-candidate-creator-2prong/Zorro'
+    bs: 'hf-candidate-creator-2prong/Zorro'
+  h_collisions_path:
+    bp: 'hf-candidate-creator-2prong/hCollisions'
+    b0: 'hf-candidate-creator-2prong/hCollisions'
+    bs: 'hf-candidate-creator-2prong/hCollisions'
+  triggers_of_interest:
+    bp: ['fHfBtoJPsiKa']
+    b0: ['fHfBtoJPsiKstar']
+    bs: ['fHfBtoJPsiPhi']
+
+br:
+  bp: 0.962e-3 # divided by the R+-,0 = 1.059 see https://journals.aps.org/prl/pdf/10.1103/PhysRevLett.131.121901
+  b0: 1.27e-3
+  bs: 1.05492e-3 # 0.354 (CMS JPsiPhi/DsPi) * 2.98e-3 (PDG); PDG: 1.01e-3, we don't use it because it is obtained from fs/fu measurements (LHCb)
+  phi: 0.501
+  kstar: 0.666
+
+plot_cms: true
+plot_lhcb: true
+plot_atlas: true
+output_file: /home/fgrosa/analysis_b2jpsi/b_analysis/ff_ratios/ff_ratios_bs_bp_b0.root

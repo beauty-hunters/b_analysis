@@ -19,12 +19,14 @@ inputs:
             ML/application/default_finer_pt_high_pt/LHC25e2_B0ToDPi_pT_14_100_ModelApplied.parquet.gzip,
             ]
 cutset_file_name: 'config/cutset.yaml'
+reject_duplicates: false
 
 zfit_n_cpus:
   intra: 10
   inter: 10
 
 fit_configs:
+  fit_delta_mass_jpsi: false
   reference_file_for_fix_sigma_mean: null
   shift_bkg_templ: -0.02        # numerical value or null
   pt_int:
