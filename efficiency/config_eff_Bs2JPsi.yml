@@ -10,7 +10,9 @@ gen:
   sparse_name_acc: 'hf-task-bs-to-jpsi-phi-reduced/hPtYWithProngsInAccepanceGenSig'
   pt_axis: 0
 
-cutset_file_name: '/home/fgrosa/analysis_b2jpsi/b_analysis/ML/optimisation/cutset_dummy.yml'
+cutset_file_name: '/home/fgrosa/analysis_b2jpsi/b_analysis/config/cutset_bs2jpsi.yml'
+remove_had_lep_swap_jpsi: false
+reject_duplicates: false
 eff_frac: 1.
 
-output_file_name: '/home/fgrosa/analysis_b2jpsi/b_analysis/ML/optimisation/presel_eff_bs_to_jpsi_phi.root'
+output_file_name: '/home/fgrosa/analysis_b2jpsi/b_analysis/efficiency/eff_bs_to_jpsi_phi.root'

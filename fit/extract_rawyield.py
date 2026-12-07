@@ -5,6 +5,8 @@ Script for the raw-yield extraction of B mesons
 import argparse
 import os
 os.environ["CUDA_VISIBLE_DEVICES"] = ""  # pylint: disable=wrong-import-position
+import sys
+sys.path.append('utils') # pylint: disable=wrong-import-position
 
 import numpy as np
 import pandas as pd
@@ -13,7 +15,9 @@ import yaml
 from hist import Hist
 from matplotlib.offsetbox import AnchoredText
 # import zfit
+import pdg
 from flarefly import F2MassFitter, DataHandler
+from df_utils import remove_duplicates # pylint: disable=import-error
 
 def create_hist(pt_lims, contents, errors, label_pt=r"$p_\mathrm{T}~(\mathrm{GeV}/c)$"):
     """
@@ -144,8 +148,9 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     #     inter=cfg['zfit_n_cpus']['inter'],
     # )
 
+    pdg_api = pdg.connect()
     particle = cfg["particle"]
-    pdg_id = -1
+    pdg_mass = -1
     decay_channel = ""
     particle_name = ""
     flag_mc_signal = 1
@@ -153,25 +158,28 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     flag_mc_b_to_dk = -999
 
     if particle == "Bplus":
-        pdg_id = 521
+        pdg_mass = pdg_api.get_particle_by_mcid(521).mass
         decay_channel = r"J/\psi K^{\plus}" if cfg["decaytojpsi"] else r"\overline{D}^{0} \pi^{\plus}"
         particle_name = "B^{+}"
         flag_mc_signal = 4 if cfg["decaytojpsi"] else 1
         flag_mc_match_rec = 7 # prd = partly reco decays
         flag_mc_b_to_dk = 2
     elif particle == "B0":
-        pdg_id = 511
+        pdg_mass = pdg_api.get_particle_by_mcid(511).mass
         decay_channel = r"J/\psi K*^{0}" if cfg["decaytojpsi"] else r"D^{-} \pi^{\plus}"
         particle_name = "B^{0}"
         flag_mc_match_rec = 7 if cfg["decaytojpsi"] else 32 # prd = partly reco decays
         flag_mc_b_to_dk = 8
     elif particle == "Bs":
-        pdg_id = 531
+        pdg_mass = pdg_api.get_particle_by_mcid(531).mass
         decay_channel = r"J/\psi \phi" if cfg["decaytojpsi"] else r"D_{s}^{-} \pi^{\plus}"
         particle_name = "B_{s}^{0}"
         flag_mc_signal = 2 if cfg["decaytojpsi"] else 1
         flag_mc_match_rec = 7 # prd = partly reco decays
         flag_mc_b_to_dk = 2
+
+    if cfg["decaytojpsi"] and "fit_delta_mass_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["fit_delta_mass_jpsi"]:
+        pdg_mass = pdg_mass - pdg_api.get_particle_by_mcid(443).mass
 
     pt_mins = cut_set["pt"]["mins"]
     pt_maxs = cut_set["pt"]["maxs"]
@@ -181,14 +189,21 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     for ipt, (pt_min, pt_max) in enumerate(zip(pt_mins, pt_maxs)):
         cuts =  [k for k in cut_set.keys() if k != "pt"]
         if ipt == 0:
-            selection_string += f"({pt_min} < fPt < {pt_max}) "
+            selection_string += f"({pt_min} < fPt < {pt_max} "
         else:
-            selection_string += f" or ({pt_min} < fPt < {pt_max}) "
+            selection_string += f") or ({pt_min} < fPt < {pt_max} "
         for cut in cuts:
             if cut == "fNSigTpcElVeto":
-                selection_string += f" and {cut_set[cut]['mins'][ipt]} < sqrt(fNSigTpcElJpsiDauNeg*fNSigTpcElJpsiDauNeg + fNSigTpcElJpsiDauPos*fNSigTpcElJpsiDauPos) < {cut_set[cut]['maxs'][ipt]}"
+                nsig_sum = "sqrt(fNSigTpcElJpsiDauNeg**2 + fNSigTpcElJpsiDauPos**2)"
+                selection_string += f" and {cut_set[cut]['mins'][ipt]} < {nsig_sum} < {cut_set[cut]['maxs'][ipt]}"
+            elif cut == "fNSigTpcElReflVeto":
+                nsig_sum = f"sqrt((fNSigTpcElJpsiDauNeg-{cut_set[cut]['means'][ipt]})**2 + fNSigTpcElJpsiDauPos**2)"
+                selection_string += f" and {cut_set[cut]['mins'][ipt]} < {nsig_sum} < {cut_set[cut]['maxs'][ipt]}"
+                nsig_sum = f"sqrt(fNSigTpcElJpsiDauNeg**2 + (fNSigTpcElJpsiDauPos-{cut_set[cut]['means'][ipt]})**2)"
+                selection_string += f" and {cut_set[cut]['mins'][ipt]} < {nsig_sum} < {cut_set[cut]['maxs'][ipt]}"
             else:
                 selection_string += f" and {cut_set[cut]['mins'][ipt]} < {cut} < {cut_set[cut]['maxs'][ipt]}"
+    selection_string += ")"
     sweights = {}
     produce_sweights = cfg["outputs"]["produce_sweights"]
 
@@ -214,14 +229,20 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     use_correlated_bkgs = use_corr_bkg_ptint or any(cfg["fit_configs"]["use_bkg_templ"])
 
     # load data
+    var_to_fit = "fM"
     df = pd.DataFrame()
     for ifile, file in enumerate(cfg["inputs"]["data"]):
         df_file = pd.read_parquet(file)
+        if cfg["decaytojpsi"] and "fit_delta_mass_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["fit_delta_mass_jpsi"]:
+            var_to_fit = "fDeltaM"
+            df_file[var_to_fit] = df_file["fM"] - df_file["fMJpsi"]
         if "data_mass_shifts" in cfg["inputs"] and cfg["inputs"]["data_mass_shifts"] is not None:
-            df_file["fM"] = df_file["fM"] + cfg["inputs"]["data_mass_shifts"][ifile]
+            df_file[var_to_fit] = df_file[var_to_fit] + cfg["inputs"]["data_mass_shifts"][ifile]
         # continuous index over all input files, used to match the sweights to the candidates
         df = pd.concat([df, df_file], ignore_index=True)
     df.query(selection_string, inplace=True)
+    if cfg["reject_duplicates"]:
+        df = remove_duplicates(df)
 
     # load mc and build correlated-background templates
     df_mc_sig = pd.DataFrame()
@@ -231,9 +252,18 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     dfs_prd_bkg, dfs_prd_bkg_orig, fracs_ptint = [], [], []
     df_mc = pd.DataFrame()
     for file in cfg["inputs"]["mc"]:
-        df_mc = pd.concat([df_mc, pd.read_parquet(file)])
+        df_file = pd.read_parquet(file)
+        if cfg["decaytojpsi"] and "fit_delta_mass_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["fit_delta_mass_jpsi"]:
+            df_file[var_to_fit] = df_file["fM"] - df_file["fMJpsi"]
+        df_mc = pd.concat([df_mc, df_file])
     df_mc.query(selection_string, inplace=True)
-    df_mc_sig = df_mc.query(f"fFlagMcMatchRec == {-flag_mc_signal} or fFlagMcMatchRec == {flag_mc_signal}")
+    if cfg["reject_duplicates"]:
+        df_mc = remove_duplicates(df_mc)
+    if particle == "B0" and cfg["decaytojpsi"]:
+        df_mc_sig = df_mc.query(f"(fFlagMcMatchRec == {-flag_mc_signal} and fIsSelB0KPi < 0) or (fFlagMcMatchRec == {flag_mc_signal} and fIsSelB0KPi > 0)")
+    else:
+        df_mc_sig = df_mc.query(f"abs(fFlagMcMatchRec) == {flag_mc_signal}")
+    df_mc_sig.query(selection_string, inplace=True)
 
     if use_correlated_bkgs:
         if "b_to_dk_bkg" in cfg["fit_configs"]:
@@ -245,18 +275,20 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             df_mc_dk_sig = df_mc_dk.query(f"fFlagMcMatchRec == {-flag_mc_signal} or fFlagMcMatchRec == {flag_mc_signal}")
             if cfg["fit_configs"]["shift_bkg_templ"]:
                 df_mc_dk_bkg["fM"] = df_mc_dk_bkg["fM"] + cfg["fit_configs"]["shift_bkg_templ"]
+            if cfg["reject_duplicates"]:
+                df_mc_dk_bkg = remove_duplicates(df_mc_dk_bkg)
 
         correlated_bkgs = cfg["fit_configs"]["correlated_bkgs"]
         den_norm = len(df_mc_sig) * cfg["fit_configs"]["signal_br"]["pdg"] / cfg["fit_configs"]["signal_br"]["sim"]
         for bkg in correlated_bkgs:
             if bkg['beauty_id'] is not None:
                 df_prd_bkg = df_mc.query(f"fFlagMcMatchRec == {flag_mc_match_rec} and "
-                                        f"fPdgCodeBeautyMother == {bkg['beauty_id']} and "
-                                        f"fPdgCodeCharmMother == {bkg['charm_id']}")
+                                         f"fPdgCodeBeautyMother == {bkg['beauty_id']} and "
+                                         f"fPdgCodeCharmMother == {bkg['charm_id']}")
             else:
                 df_prd_bkg = df_mc.query(f"abs(fFlagMcMatchRec) == {bkg['flag']}")
             if cfg["fit_configs"]["shift_bkg_templ"]:
-                df_prd_bkg["fM"] = df_prd_bkg["fM"] + cfg["fit_configs"]["shift_bkg_templ"]
+                df_prd_bkg[var_to_fit] = df_prd_bkg[var_to_fit] + cfg["fit_configs"]["shift_bkg_templ"]
             dfs_prd_bkg_orig.append(df_prd_bkg)
             fracs_ptint.append(len(df_prd_bkg) * bkg["br_pdg"] / bkg["br_sim"] / den_norm)
 
@@ -290,6 +322,16 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         else:
             dfs_prd_bkg = dfs_prd_bkg_orig
 
+        # K(pi)-mu reflected
+        frac_refl_ptint = 0.
+        df_refl = None
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            df_refl = df_mc_sig.query("fIsHadronLeptonSwapped == 1")
+            df_mc_sig.query("fIsHadronLeptonSwapped == 0", inplace=True)
+            df_refl_inmass_range = df_refl.query(
+                f"{cfg['fit_configs']['pt_int']['mass_limits'][0]} < fM < {cfg['fit_configs']['pt_int']['mass_limits'][1]}")
+            frac_refl_ptint = float(len(df_refl_inmass_range))/len(df_mc_sig)
+
     # define output file
     outdir = cfg["outputs"]["directory"]
     outfile_name = os.path.join(outdir,
@@ -306,20 +348,27 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
     # we first perform a pT-integrated fit
     if cfg["fit_configs"]["pt_int"]["activate"]: #pylint:disable=too-many-nested-blocks
         # we first fit MC only
-        data_hdl_mc = DataHandler(df_mc_sig, var_name="fM",
+        data_hdl_mc = DataHandler(df_mc_sig, var_name=var_to_fit,
                                   limits=cfg["fit_configs"]["pt_int"]["mass_limits"],
                                   nbins=cfg["plot_style"]["pt_int"]["n_bins"])
         fitter_mc_ptint = F2MassFitter(data_hdl_mc,
-                                       ["doublegaus"],
+                                       cfg["fit_configs"]["pt_int"]["signal_funcs"],
                                        ["nobkg"],
                                        name=f"{particle}_mc_ptint",
                                        label_signal_pdf=[rf"$\mathrm{{{particle_name}}}$ signal"],
                                        extended=cfg["fit_configs"]["pt_int"]["extended"])
-        fitter_mc_ptint.set_signal_initpar(0, "sigma1", 0.03, limits=[0.01, 0.10])
-        fitter_mc_ptint.set_signal_initpar(0, "sigma2", 0.085, limits=[0.01, 0.25])
-        fitter_mc_ptint.set_particle_mass(0, pdg_id=pdg_id)
+        if cfg["fit_configs"]["pt_int"]["signal_funcs"][0] in ["doublecb", "gaussian"]:
+            fitter_mc_ptint.set_signal_initpar(0, "sigma", 0.02, limits=[0.001, 0.10])
+        elif cfg["fit_configs"]["pt_int"]["signal_funcs"][0] == "doublegaus":
+            fitter_mc_ptint.set_signal_initpar(0, "sigma1", 0.02, limits=[0.01, 0.10])
+            fitter_mc_ptint.set_signal_initpar(0, "sigma2", 0.085, limits=[0.01, 0.25])
+        fitter_mc_ptint.set_particle_mass(0, mass=pdg_mass, limits=[pdg_mass-0.05, pdg_mass+0.05])
         result = fitter_mc_ptint.mass_zfit()
+        pars_doublecb = {}
         if result.converged:
+            if cfg["fit_configs"]["pt_int"]["signal_funcs"][0] == "doublecb":
+                for par_name in ["alphal", "alphar", "nl", "nr"]:
+                    pars_doublecb[par_name] = fitter_mc_ptint.get_signal_parameter(0, par_name)[0]
             fig, axs = fitter_mc_ptint.plot_mass_fit(
                 style="ATLAS",
                 figsize=(8, 8),
@@ -341,7 +390,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             fig_res.savefig(os.path.join(outdir, f"{particle}_massres_ptint_MC.pdf"))
 
         # then we fit data
-        data_hdl = DataHandler(df, var_name="fM",
+        data_hdl = DataHandler(df, var_name=var_to_fit,
                                limits=cfg["fit_configs"]["pt_int"]["mass_limits"],
                                nbins=cfg["plot_style"]["pt_int"]["n_bins"])
         bkg_funcs = cfg["fit_configs"]["pt_int"]["bkg_funcs"]
@@ -349,7 +398,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         data_hdls_prd_bkg = []
         if use_corr_bkg_ptint:
             for i_bkg, (bkg, df_prd_bkg) in enumerate(zip(correlated_bkgs, dfs_prd_bkg)):
-                data_hdls_prd_bkg.append(DataHandler(df_prd_bkg, var_name="fM",
+                data_hdls_prd_bkg.append(DataHandler(df_prd_bkg, var_name=var_to_fit,
                                                      limits=cfg["fit_configs"]["pt_int"]["mass_limits"],
                                                      nbins=cfg["plot_style"]["pt_int"]["n_bins"]))
                 bkg_funcs.insert(i_bkg, "kde_grid")
@@ -358,11 +407,19 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                 else:
                     label_bkg_pdf.insert(i_bkg, "Correlated backgrounds")
             if cfg["fit_configs"]["pt_int"]["bkg_templ_opt"] == 0 and "b_to_dk_bkg" in cfg["fit_configs"]["pt_int"]:
-                data_hdl_dka = DataHandler(dfs_prd_bkg[-1], var_name="fM",
+                data_hdl_dka = DataHandler(dfs_prd_bkg[-1], var_name=var_to_fit,
                             limits=cfg["fit_configs"]["pt_int"]["mass_limits"],
                             nbins=cfg["plot_style"]["pt_int"]["n_bins"])
                 bkg_funcs.insert(len(dfs_prd_bkg) - 1, "kde_grid")
                 label_bkg_pdf.insert(i_bkg, cfg["fit_configs"]["b_to_dk_bkg"]["name"])
+
+        data_hdl_refl = None
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            data_hdl_refl = DataHandler(df_refl, var_name=var_to_fit,
+                                        limits=cfg["fit_configs"]["pt_int"]["mass_limits"],
+                                        nbins=cfg["plot_style"]["pt_int"]["n_bins"])
+            bkg_funcs.insert(len(bkg_funcs)-2, "kde_grid")
+            label_bkg_pdf.insert(len(bkg_funcs)-2, r"K$-\mu$ swapped")
 
         fitter_ptint = F2MassFitter(data_hdl,
                                     cfg["fit_configs"]["pt_int"]["signal_funcs"],
@@ -394,12 +451,18 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                     len(dfs_prd_bkg)-1, 0,
                     data_hdl_dka.get_norm() * cfg["fit_configs"]["b_to_dk_bkg"]["br_pdg"] / cfg["fit_configs"]["b_to_dk_bkg"]["br_sim"] / denom
                 )
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            fitter_ptint.set_background_kde(len(bkg_funcs)-2, data_hdl_refl)
+            fitter_ptint.fix_bkg_frac_to_signal_pdf(len(bkg_funcs)-2, 0, frac_refl_ptint)
 
-        fitter_ptint.set_signal_initpar(0, "sigma", 0.03, limits=[0.02, 0.06])
-        fitter_ptint.set_particle_mass(0, pdg_id=pdg_id)
+        fitter_ptint.set_signal_initpar(0, "sigma", 0.03, limits=[0.01, 0.06])
+        fitter_ptint.set_particle_mass(0, mass=pdg_mass)
         icombbkg = len(dfs_prd_bkg) if use_corr_bkg_ptint else 0
         set_comb_bkg_initpars(fitter_ptint, icombbkg, bkg_funcs[icombbkg])
         fitter_ptint.set_signal_initpar(0, "frac", 0.2, limits=[0., 1.])
+        if cfg["fit_configs"]["pt_int"]["signal_funcs"][0] == "doublecb":
+            for par_name in ["alphal", "alphar", "nl", "nr"]:
+                fitter_ptint.set_signal_initpar(0, par_name, pars_doublecb[par_name], fix=True)
         result = fitter_ptint.mass_zfit()
         if result.converged:
             fig, axs = fitter_ptint.plot_mass_fit(
@@ -439,20 +502,36 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
 
         # we first fit MC only
         df_mc_sig_pt = df_mc_sig.query(f"{pt_min} < fPt < {pt_max}")
-        data_hdl_mc = DataHandler(df_mc_sig_pt, var_name="fM",
+        # K(pi)-mu reflected
+        df_refl_pt = None
+        frac_refl_pt = 0.
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            df_refl_pt = df_refl.query(f"{pt_min} < fPt < {pt_max}")
+            df_mc_sig_pt.query("fIsHadronLeptonSwapped == 0", inplace=True)
+            df_refl_pt_inmass_range = df_refl_pt.query(
+                f"{cfg['fit_configs']['pt_int']['mass_limits'][0]} < fM < {cfg['fit_configs']['pt_int']['mass_limits'][1]}")
+            frac_refl_pt = float(len(df_refl_pt_inmass_range))/len(df_mc_sig_pt)
+
+        data_hdl_mc = DataHandler(df_mc_sig_pt, var_name=var_to_fit,
                                   limits=cfg["fit_configs"]["mass_limits"][ipt],
                                   nbins=cfg["plot_style"]["n_bins"][ipt])
         fitter_mc_pt = F2MassFitter(data_hdl_mc,
-                                    ["doublegaus"],
+                                    cfg["fit_configs"]["signal_funcs"][ipt],
                                     ["nobkg"],
                                     name=f"{particle}_mc_pt{pt_min:.0f}_{pt_max:.0f}",
                                     label_signal_pdf=[rf"$\mathrm{{{particle_name}}}$ signal"],
                                     extended=cfg["fit_configs"]["extended"][ipt])
-        fitter_mc_pt.set_signal_initpar(0, "sigma1", 0.03, limits=[0.01, 0.10])
-        fitter_mc_pt.set_signal_initpar(0, "sigma2", 0.085, limits=[0.01, 0.25])
-        fitter_mc_pt.set_particle_mass(0, pdg_id=pdg_id)
+        if cfg["fit_configs"]["pt_int"]["signal_funcs"][0] in ["doublecb", "gaussian"]:
+            fitter_mc_pt.set_signal_initpar(0, "sigma", 0.02, limits=[0.001, 0.10])
+        elif cfg["fit_configs"]["pt_int"]["signal_funcs"][0] == "doublegaus":
+            fitter_mc_pt.set_signal_initpar(0, "sigma1", 0.02, limits=[0.01, 0.10])
+            fitter_mc_pt.set_signal_initpar(0, "sigma2", 0.085, limits=[0.01, 0.25])
+        fitter_mc_pt.set_particle_mass(0, mass=pdg_mass)
         result = fitter_mc_pt.mass_zfit()
         if result.converged:
+            if cfg["fit_configs"]["signal_funcs"][ipt][0] == "doublecb":
+                for par_name in ["alphal", "alphar", "nl", "nr"]:
+                    pars_doublecb[par_name] = fitter_mc_ptint.get_signal_parameter(0, par_name)[0]
             fig, axs = fitter_mc_pt.plot_mass_fit(
                 style="ATLAS",
                 figsize=(8, 8),
@@ -473,14 +552,17 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             fig_res.savefig(os.path.join(outdir, f"{particle}_massres_pt{pt_min:.0f}_{pt_max:.0f}_MC.pdf"))
 
             mean, mean_unc = fitter_mc_pt.get_signal_parameter(0, "mu")
-            sigma1, sigma1_unc = fitter_mc_pt.get_signal_parameter(0, "sigma1")
-            sigma2, sigma2_unc = fitter_mc_pt.get_signal_parameter(0, "sigma2")
-            if sigma1 < sigma2:
-                sigma = sigma1
-                sigma_unc = sigma1_unc
+            if cfg["fit_configs"]["signal_funcs"][ipt][0] == "doublegaus":
+                sigma1, sigma1_unc = fitter_mc_pt.get_signal_parameter(0, "sigma1")
+                sigma2, sigma2_unc = fitter_mc_pt.get_signal_parameter(0, "sigma2")
+                if sigma1 < sigma2:
+                    sigma = sigma1
+                    sigma_unc = sigma1_unc
+                else:
+                    sigma = sigma2
+                    sigma_unc = sigma2_unc
             else:
-                sigma = sigma2
-                sigma_unc = sigma2_unc
+                sigma, sigma_unc = fitter_mc_pt.get_signal_parameter(0, "sigma")
 
             means_mc.append(mean)
             means_mc_unc.append(mean_unc)
@@ -489,7 +571,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
 
         # then we fit data
         df_pt = df.query(f"{pt_min} < fPt < {pt_max}")
-        data_hdl = DataHandler(df_pt, var_name="fM",
+        data_hdl = DataHandler(df_pt, var_name=var_to_fit,
                                limits=cfg["fit_configs"]["mass_limits"][ipt],
                                nbins=cfg["plot_style"]["n_bins"][ipt])
 
@@ -537,7 +619,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                 dfs_prd_bkg_pt = dfs_prd_bkg_orig_pt
 
             for i_bkg, (bkg, df_prd_bkg) in enumerate(zip(correlated_bkgs, dfs_prd_bkg_pt)):
-                data_hdls_prd_bkg.append(DataHandler(df_prd_bkg, var_name="fM",
+                data_hdls_prd_bkg.append(DataHandler(df_prd_bkg, var_name=var_to_fit,
                                                      limits=cfg["fit_configs"]["mass_limits"][ipt],
                                                      nbins=cfg["plot_style"]["n_bins"][ipt]))
                 bkg_funcs.insert(i_bkg, "kde_grid")
@@ -547,11 +629,19 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                     label_bkg_pdf.insert(i_bkg, "Correlated backgrounds")
 
             if cfg["fit_configs"]["bkg_templ_opt"][ipt] == 0 and "b_to_dk_bkg" in cfg["fit_configs"]:
-                data_hdl_dka_pt = DataHandler(dfs_prd_bkg_pt[-1], var_name="fM",
+                data_hdl_dka_pt = DataHandler(dfs_prd_bkg_pt[-1], var_name=var_to_fit,
                             limits=cfg["fit_configs"]["mass_limits"][ipt],
                             nbins=cfg["plot_style"]["n_bins"][ipt])
                 bkg_funcs.insert(len(dfs_prd_bkg_pt) - 1, "kde_grid")
                 label_bkg_pdf.insert(i_bkg, cfg["fit_configs"]["b_to_dk_bkg"]["name"])
+
+        data_hdl_refl = None
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            data_hdl_refl = DataHandler(df_refl_pt, var_name=var_to_fit,
+                                        limits=cfg["fit_configs"]["mass_limits"][ipt],
+                                        nbins=cfg["plot_style"]["n_bins"][ipt])
+            bkg_funcs.insert(len(bkg_funcs)-2, "kde_grid")
+            label_bkg_pdf.insert(len(bkg_funcs)-2, r"K$-\mu$ swapped")
 
         fitter_pt = F2MassFitter(data_hdl,
                                  cfg["fit_configs"]["signal_funcs"][ipt],
@@ -586,21 +676,29 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                 )
 
         if not fix_means[ipt]:
-            fitter_pt.set_particle_mass(0, pdg_id=pdg_id, limits=[5., 5.56])
+            fitter_pt.set_particle_mass(0, mass=pdg_mass, limits=[pdg_mass-0.2, pdg_mass+0.2])
         else:
             fitter_pt.set_particle_mass(0, ref_means[ipt], fix=True)  # pylint: disable=too-many-function-args
         if not fix_sigmas[ipt]:
             if pt_min == 1 and pt_max == 2:
                 fitter_pt.set_signal_initpar(0, "sigma", 0.03, limits=[0.01, 0.06])
             else:
-                fitter_pt.set_signal_initpar(0, "sigma", sigmas_mc[ipt], limits=[0.01, 0.1])
+                fitter_pt.set_signal_initpar(0, "sigma", sigmas_mc[ipt], limits=[0.01, 0.06])
         else:
             fitter_pt.set_signal_initpar(0, "sigma", ref_sigmas[ipt], fix=True)
         fitter_pt.set_signal_initpar(0, "frac", 0.2, limits=[0., 1.])
+        if cfg["fit_configs"]["signal_funcs"][ipt][0] == "doublecb":
+            for par_name in ["alphal", "alphar", "nl", "nr"]:
+                fitter_pt.set_signal_initpar(0, par_name, pars_doublecb[par_name], fix=True)
         if use_corr_bkg_pt and not cfg["fit_configs"]["fix_correlated_bkg_to_signal"][ipt]:
             fitter_pt.set_background_initpar(0, "frac", 0.05, limits=[0., 1.])
         icombbkg = len(dfs_prd_bkg_pt) if use_corr_bkg_pt else 0
         set_comb_bkg_initpars(fitter_pt, icombbkg, bkg_funcs[icombbkg])
+
+        if "had_lep_swap_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["had_lep_swap_jpsi"]:
+            fitter_pt.set_background_kde(len(bkg_funcs)-2, data_hdl_refl)
+            fitter_pt.fix_bkg_frac_to_signal_pdf(len(bkg_funcs)-2, 0, frac_refl_pt)
+
         result = fitter_pt.mass_zfit()
         if result.converged:
             fig, axs = fitter_pt.plot_mass_fit(
