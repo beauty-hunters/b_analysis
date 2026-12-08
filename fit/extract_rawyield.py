@@ -79,7 +79,7 @@ def add_info_on_canvas(axs, loc, system, energy, pt_min, pt_max, fitter=None):
 
     text += "\n\n"
     text += xspace + system + ", " + fr"$\sqrt{{s}} = {energy}$ TeV" + "\n"
-    text += xspace + fr"{pt_min:.0f} < $p_{{\mathrm{{T}}}}$ < {pt_max:.0f} GeV/$c$, $|y|$ < 0.8""\n"
+    text += xspace + fr"{pt_min:.1f} < $p_{{\mathrm{{T}}}}$ < {pt_max:.1f} GeV/$c$, $|y|$ < 0.8""\n"
 
     anchored_text = AnchoredText(text, loc=loc, frameon=False)
     axs.add_artist(anchored_text)
@@ -104,7 +104,7 @@ def set_comb_bkg_initpars(fitter, ibkg, bkg_func):
         if order >= 1:
             fitter.set_background_initpar(ibkg, "c1", -0.05, limits=[-0.2, 0.2])
         if order >= 2:
-            fitter.set_background_initpar(ibkg, "c2", 0.008, limits=[-0.05, 0.03])
+            fitter.set_background_initpar(ibkg, "c2", 0.008, limits=[-0.05, 0.05])
 
 
 def get_sweights_df(fitter, df, mass_limits):
@@ -177,6 +177,12 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         flag_mc_signal = 2 if cfg["decaytojpsi"] else 1
         flag_mc_match_rec = 7 # prd = partly reco decays
         flag_mc_b_to_dk = 2
+    elif particle == "Lb0":
+        pdg_mass = pdg_api.get_particle_by_mcid(5122).mass
+        decay_channel = r"J/\psi pK" if cfg["decaytojpsi"] else r"\Lambda_{c}^{+} \pi^{-}"
+        particle_name = r"\Lambda_{b}^{0}"
+        flag_mc_signal = 2 if cfg["decaytojpsi"] else 1
+        flag_mc_match_rec = 8 # prd = partly reco decays
 
     if cfg["decaytojpsi"] and "fit_delta_mass_jpsi" in cfg["fit_configs"] and cfg["fit_configs"]["fit_delta_mass_jpsi"]:
         pdg_mass = pdg_mass - pdg_api.get_particle_by_mcid(443).mass
@@ -283,7 +289,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         for bkg in correlated_bkgs:
             if bkg['beauty_id'] is not None:
                 df_prd_bkg = df_mc.query(f"fFlagMcMatchRec == {flag_mc_match_rec} and "
-                                         f"fPdgCodeBeautyMother == {bkg['beauty_id']} and "
+                                         f"abs(fPdgCodeBeautyMother) == {abs(bkg['beauty_id'])} and "
                                          f"fPdgCodeCharmMother == {bkg['charm_id']}")
             else:
                 df_prd_bkg = df_mc.query(f"abs(fFlagMcMatchRec) == {bkg['flag']}")
@@ -518,7 +524,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         fitter_mc_pt = F2MassFitter(data_hdl_mc,
                                     cfg["fit_configs"]["signal_funcs"][ipt],
                                     ["nobkg"],
-                                    name=f"{particle}_mc_pt{pt_min:.0f}_{pt_max:.0f}",
+                                    name=f"{particle}_mc_pt{pt_min:.1f}_{pt_max:.1f}",
                                     label_signal_pdf=[rf"$\mathrm{{{particle_name}}}$ signal"],
                                     extended=cfg["fit_configs"]["extended"][ipt])
         if cfg["fit_configs"]["pt_int"]["signal_funcs"][0] in ["doublecb", "gaussian"]:
@@ -548,8 +554,8 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             add_info_on_canvas(axs_res, "upper left", "MC " + cfg["plot_style"]["system"],
                                cfg["plot_style"]["energy"], pt_min, pt_max, fitter_mc_pt)
 
-            fig.savefig(os.path.join(outdir, f"{particle}_mass_pt{pt_min:.0f}_{pt_max:.0f}_MC.pdf"))
-            fig_res.savefig(os.path.join(outdir, f"{particle}_massres_pt{pt_min:.0f}_{pt_max:.0f}_MC.pdf"))
+            fig.savefig(os.path.join(outdir, f"{particle}_mass_pt{pt_min:.1f}_{pt_max:.1f}_MC.pdf"))
+            fig_res.savefig(os.path.join(outdir, f"{particle}_massres_pt{pt_min:.1f}_{pt_max:.1f}_MC.pdf"))
 
             mean, mean_unc = fitter_mc_pt.get_signal_parameter(0, "mu")
             if cfg["fit_configs"]["signal_funcs"][ipt][0] == "doublegaus":
@@ -646,7 +652,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
         fitter_pt = F2MassFitter(data_hdl,
                                  cfg["fit_configs"]["signal_funcs"][ipt],
                                  bkg_funcs,
-                                 name=f"{particle}_pt{pt_min:.0f}_{pt_max:.0f}",
+                                 name=f"{particle}_pt{pt_min:.1f}_{pt_max:.1f}",
                                  label_signal_pdf=[rf"$\mathrm{{{particle_name}}}$ signal"],
                                  label_bkg_pdf=label_bkg_pdf,
                                  extended=cfg["fit_configs"]["extended"][ipt]
@@ -667,7 +673,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
                     data_hdl_prd_bkg.get_norm() * bkg["br_pdg"] / bkg["br_sim"] / denom
                 )
 
-            if cfg["fit_configs"]["bkg_templ_opt"][ipt] == 0:
+            if cfg["fit_configs"]["bkg_templ_opt"][ipt] == 0 and "b_to_dk_bkg" in cfg["fit_configs"]:
                 fitter_pt.set_background_kde(len(dfs_prd_bkg_pt) - 1, data_hdl_dka_pt)
                 denom = len(df_mc_dk_sig_pt) * cfg["fit_configs"]["b_to_dk_bkg"]["signal_br"]["pdg"] / cfg["fit_configs"]["b_to_dk_bkg"]["signal_br"]["sim"]
                 fitter_pt.fix_bkg_frac_to_signal_pdf(
@@ -683,7 +689,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             if pt_min == 1 and pt_max == 2:
                 fitter_pt.set_signal_initpar(0, "sigma", 0.03, limits=[0.01, 0.06])
             else:
-                fitter_pt.set_signal_initpar(0, "sigma", sigmas_mc[ipt], limits=[0.01, 0.06])
+                fitter_pt.set_signal_initpar(0, "sigma", sigmas_mc[ipt], limits=[0.01, 0.1])
         else:
             fitter_pt.set_signal_initpar(0, "sigma", ref_sigmas[ipt], fix=True)
         fitter_pt.set_signal_initpar(0, "frac", 0.2, limits=[0., 1.])
@@ -717,8 +723,8 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             )
             add_info_on_canvas(axs_res, "upper left", cfg["plot_style"]["system"], cfg["plot_style"]["energy"], pt_min, pt_max)
 
-            fig.savefig(os.path.join(outdir, f"{particle}_mass_pt{pt_min:.0f}_{pt_max:.0f}.pdf"))
-            fig_res.savefig(os.path.join(outdir, f"{particle}_massres_pt{pt_min:.0f}_{pt_max:.0f}.pdf"))
+            fig.savefig(os.path.join(outdir, f"{particle}_mass_pt{pt_min:.1f}_{pt_max:.1f}.pdf"))
+            fig_res.savefig(os.path.join(outdir, f"{particle}_massres_pt{pt_min:.1f}_{pt_max:.1f}.pdf"))
 
             rawy, rawy_unc = fitter_pt.get_raw_yield(0)
             sign, sign_unc = fitter_pt.get_significance(0)
@@ -738,7 +744,7 @@ def fit(config_file): # pylint: disable=too-many-locals,too-many-statements, too
             sigmas_unc.append(sigma_unc)
 
             fitter_pt.dump_to_root(
-                outfile_name, option="update", suffix=f"_pt{pt_min:.0f}_{pt_max:.0f}")
+                outfile_name, option="update", suffix=f"_pt{pt_min:.1f}_{pt_max:.1f}")
             if produce_sweights:
                 sweights[f"pt{pt_min*10:.0f}_{pt_max*10:.0f}"] = get_sweights_df(
                     fitter_pt, df_pt, cfg["fit_configs"]["mass_limits"][ipt])
