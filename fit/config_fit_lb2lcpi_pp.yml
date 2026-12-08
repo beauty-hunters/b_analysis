@@ -1,0 +1,94 @@
+particle: "Lb0"
+decaytojpsi: false
+
+inputs:
+  data: [
+    /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC24i4/777604/ML/application_2026/LHC26_pass1_skimmed_LbToLcPi_pT_1_6_ModelApplied.parquet.gzip,
+    /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC24i4/777604/ML/application_2026/LHC26_pass1_skimmed_LbToLcPi_pT_6_100_ModelApplied.parquet.gzip,
+    /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC24i4/777604/ML/application_2025/LHC25_pass1_skimmed_LbToLcPi_pT_1_6_ModelApplied.parquet.gzip,
+    /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC24i4/777604/ML/application_2025/LHC25_pass1_skimmed_LbToLcPi_pT_6_100_ModelApplied.parquet.gzip,
+  ]
+  data_mass_shifts: [0., 0.,  0.04, 0.04]
+  mc: [ /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC26j3/822461/ML/application_2026/LHC26j3_LbToLcPi_pT_1_6_ModelApplied.parquet.gzip,
+        /Users/daiki/analysis/pwghf/d2h/pp/13.6TeV/mc/LHC26j3/822461/ML/application_2026/LHC26j3_LbToLcPi_pT_6_100_ModelApplied.parquet.gzip,
+  ]
+  b_to_dk: []
+cutset_file_name: './cutset_lb02lcpi.yml'
+reject_duplicates: false
+
+zfit_n_cpus:
+  intra: 10
+  inter: 10
+
+fit_configs:
+  reference_file_for_fix_sigma_mean: null
+  shift_bkg_templ: 0.        # numerical value or null
+  pt_int:
+    activate: true
+    extended: false
+    signal_funcs: ["gaussian"]
+    bkg_funcs: ["chebpol2"]
+    mass_limits: [5.1, 6.1]
+    use_bkg_templ: true
+    bkg_templ_opt: 0 # 0 -> all separated, 1 -> weighted average
+    fix_correlated_bkg_to_signal: true
+  # below one per pT bin
+  extended: [false, false, false, false, false, false, false]
+  signal_funcs: [["gaussian"], ["gaussian"], ["gaussian"], ["gaussian"], ["gaussian"], ["gaussian"], ["gaussian"]]
+  bkg_funcs:    [["chebpol2"], ["chebpol2"], ["chebpol2"], ["chebpol2"], ["chebpol2"], ["chebpol2"], ["chebpol2"]]
+  mass_limits: [[5.1, 6.1], [5.1, 6.1], [5.1, 6.1], [5.1, 6.1], [5.1, 6.1], [5.1, 6.1], [5.1, 6.1]]
+  use_bkg_templ: [true, true, true, true, true, true, true]
+  bkg_templ_opt: [0, 0, 0, 0, 0, 0, 0] # 0 -> all separated, 0 -> weighted average
+  correlated_bkgs:
+    - name: '$\Lambda_{b}^{0} \rightarrow \Lambda_{c}^{+}K^{-}$'
+      beauty_id: null
+      charm_id: null
+      br_pdg: 2.26772e-05 # 0.000356 * 0.0637
+      br_sim: 0.1
+      flag: 2
+    - name: '$\bar{B^{0}} \rightarrow D^{+}\pi^{-}$'
+      beauty_id: null
+      charm_id: null
+      br_pdg: 0.000233681 # 0.00251 * 0.0931
+      br_sim: 0.3134 # 0.35 * 0.8954
+      flag: 4
+    - name: '$\Lambda_{b}^{0} \rightarrow \Lambda_{c}^{+}(2595)\pi^{-} \rightarrow (\Lambda_{c}^{+}\pi^{+}\pi^{-})\pi^{-}$'
+      beauty_id: 5122
+      charm_id: 18244
+      br_pdg: 0.00003249 # 0.00034 * 0.0637 * 1.5
+      br_sim: 0.1
+      flag: 8
+    - name: '$\Lambda_{b}^{0} \rightarrow \Lambda_{c}^{+}(2625)\pi^{-} \rightarrow (\Lambda_{c}^{+}\pi^{+}\pi^{-})\pi^{-}$'
+      beauty_id: 5122
+      charm_id: 8246
+      br_pdg: 0.00003153 # 0.00033 * 0.0637 * 1.5
+      br_sim: 0.1
+      flag: 8
+    - name: '$\Lambda_{b}^{0} \rightarrow \Sigma_{c}^{+}\pi^{-} \rightarrow (\Lambda_{c}^{+}\pi^{0})\pi^{-}$'
+      beauty_id: 5122
+      charm_id: 8334
+      br_pdg: 2.e-4 # X * 1 * 0.0637
+      br_sim: 0.1
+      flag: 8
+
+  signal_br:
+    pdg: 0.00031213 # 0.0049 * 0.0637
+    sim: 0.6
+
+  fix_correlated_bkg_to_signal: [true, true, true, true, true, true, true]
+  fix_mean: false # bool or list of bool
+  fix_sigma: false # bool or list of bool
+
+plot_style:
+  pt_int:
+    n_bins: 50
+  n_bins: [50, 50, 50, 50, 50, 50, 50]
+  system: pp
+  energy: 13.6
+  extra_info_loc: ["center right", "center left"]
+
+outputs:
+  directory: "./fit/outputs/Lb0ToLcPi"
+  suffix: "_LHC25_LHC26_pp_Lb0ToLcPi"
+  produce_sweights: false
+
