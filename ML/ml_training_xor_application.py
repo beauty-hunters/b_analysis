@@ -565,29 +565,36 @@ class MlApplication(MlCommon):
                 file_name=infile_name,
                 tree_name=self.tree_names["Bkg"],
                 folder_name=self.folder_name
-            ).get_subset( # ensure same preselections used for training
-                self.preselections
             )
             cols_to_merge = []
             if self.merge_mc_with_check_decay:
                 try:
+                    # the check tree does not contain the columns used in the preselections:
+                    # merge the two trees first (same row order), apply the preselections afterwards
                     hdl_data_check_decay = TreeHandler(
                         file_name=infile_name,
                         tree_name=self.tree_name_check_decay,
                         folder_name=self.folder_name
-                    ).get_subset( # ensure same preselections used for training
-                        self.preselections
                     )
+                    df_main = hdl_data.get_data_frame()
+                    df_check = hdl_data_check_decay.get_data_frame()
+                    if len(df_main) != len(df_check):
+                        raise ValueError(
+                            f"main tree ({len(df_main)} rows) and check tree ({len(df_check)} rows) "
+                            "have different lengths"
+                        )
                     cols_to_merge = ["fPdgCodeBeautyMother", "fPdgCodeCharmMother"]
-                    hdl_data.set_data_frame(pd.concat(
-                        [hdl_data.get_data_frame(), hdl_data_check_decay.get_data_frame()[cols_to_merge]],
-                        axis=1
-                    ))
-                except:
+                    df_main[cols_to_merge] = df_check[cols_to_merge].to_numpy()
+                    hdl_data.set_data_frame(df_main)
+                except Exception as err:  # pylint: disable=broad-except
                     print(
-                        "No deacy check tree found, only the main tree will be used for the application"
+                        f"\033[93mWARNING: decay-check tree not merged ({type(err).__name__}: {err}), "
+                        "only the main tree will be used for the application\033[0m"
                     )
                     cols_to_merge = []
+            hdl_data = hdl_data.get_subset( # ensure same preselections used for training
+                self.preselections
+            )
             hdl_data.slice_data_frame(self.name_pt_var, self.pt_bins, True)
             print(f"Loading and preparing data files {infile_name}: Done!")
 
